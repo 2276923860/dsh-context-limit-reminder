@@ -1,6 +1,6 @@
 {
   "name": "dsh-context-limit-reminder",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Reminds you to start a new session — or compact the current one — when its context approaches the budget.",
   "type": "module",
   "license": "MIT",

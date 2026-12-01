@@ -253,15 +253,23 @@ function clientService(name) {
 }
 
 /**
- * The command RPC face. This Client build exposes no `remote` service (the
- * Context only answers `get`, and `remote` is not among the catalogued
- * services), so the face is read opportunistically rather than injected.
+ * The command RPC face.
+ *
+ * `remote.commands` is its own registered service, not a property of a plain
+ * `remote` object: reading it as `ctx.remote.commands` is refused with "cannot
+ * get property … without inject", while `ctx.get` asks the registry for that
+ * exact name without declaring a hard dependency.
  * @returns the commands namespace with a callable `execute`, or undefined.
  */
 function commandFace() {
-  const remote = clientService('remote')
-  const face = remote !== null && typeof remote === 'object' ? remote.commands : undefined
-  return face !== undefined && typeof face.execute === 'function' ? face : undefined
+  try {
+    const face = clientService('remote.commands')
+    return face !== null && typeof face === 'object' && typeof face.execute === 'function'
+      ? face
+      : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
