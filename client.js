@@ -7,11 +7,18 @@
  * context is small, appears once usage reaches `warnRatio` of the effective
  * limit, and switches to the error tone once the limit is reached.
  *
+ * The card carries the same two remedies the text advises: start a new
+ * session, or compact this one. "Compact context" runs the shipped `/compact`
+ * human command through the Client command RPC
+ * (`remote.commands.execute(sessionId, '/compact', [])`) — the exact path the
+ * composer's `/` menu uses — and reports the Host's own outcome text, including
+ * the busy, cancelled, and no-history cases. Nothing is written to the session
+ * log here; the Host command owns its lifecycle.
+ *
  * Usage comes from the `contextPressure` session projection published by
  * `@deepseek-ai/dsh-token-meter`: `projectedTokens` (what the next request's
  * prompt would cost) is preferred over the last provider-reported
- * `pressureTokens`. This plugin makes no model request and writes nothing to
- * the session log.
+ * `pressureTokens`.
  *
  * Thresholds are not hard-coded here: the Host half resolves them from the
  * plugin's `config` (or its `config.json`) and publishes them as an inert JSON
@@ -28,15 +35,23 @@ const DATA_SELECTOR = 'script[type="application/json"][data-dsh-context-limit-re
 const NS = 'context-limit-reminder'
 
 const EN = {
-  warn: 'Context is at ~{used} of the {limit}-token budget. Start a new session and carry the essentials over.',
-  critical: 'Context is over the {limit}-token budget at ~{used}. Start a new session to keep working reliably.',
+  warn: 'Context is at ~{used} of the {limit}-token budget. Start a new session, or compact this one.',
+  critical: 'Context is over the {limit}-token budget at ~{used}. Start a new session, or compact this one.',
+  'action.compact': 'Compact now',
+  'action.compacting': 'Compacting…',
+  'compact.unavailable': 'This installation has no /compact command.',
+  'compact.transport': 'The command could not be sent: {reason}',
   'announce.warn': 'The context is approaching its budget.',
   'announce.critical': 'The context is over its budget.',
 }
 
 const ZH = {
-  warn: '上下文已用约 {used}（建议上限 {limit}），建议新建会话，把要点带过去再继续。',
-  critical: '上下文已用约 {used}，已超过建议上限 {limit}，建议新建会话后再继续。',
+  warn: '上下文已用约 {used}（建议上限 {limit}），建议新建会话，或压缩本会话上下文。',
+  critical: '上下文已用约 {used}，已超过建议上限 {limit}，建议新建会话，或压缩本会话上下文。',
+  'action.compact': '立即压缩',
+  'action.compacting': '正在压缩…',
+  'compact.unavailable': '当前安装没有 /compact 命令。',
+  'compact.transport': '命令发送失败：{reason}',
   'announce.warn': '上下文接近建议上限。',
   'announce.critical': '上下文已超过建议上限。',
 }
@@ -107,8 +122,46 @@ const STYLES = `
 .clr-critical .clr-dot {
   background: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-secondary));
 }
-.clr-text {
+.clr-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
+}
+.clr-line {
+  min-width: 0;
+}
+.clr-action {
+  margin: 0 0 0 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-primary, currentColor);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.clr-action:hover {
+  text-decoration-thickness: 2px;
+}
+.clr-action:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-l1, currentColor);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.clr-action[disabled] {
+  color: var(--dsw-alias-label-secondary, currentColor);
+  text-decoration: none;
+  cursor: default;
+}
+.clr-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.clr-note-error {
+  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-secondary));
 }
 .clr-sr {
   position: absolute;
@@ -170,6 +223,43 @@ function readPublishedConfig() {
 /** Effective thresholds, resolved once per page load. */
 const CONFIG = readPublishedConfig()
 
+/** The Client command RPC face, captured from the `remote.commands` service. */
+let COMMANDS = null
+
+/**
+ * Run the shipped `/compact` command for one session.
+ *
+ * The `remote.commands.execute` contract: an unanswered RPC reports
+ * `{ ok: false, error }`; an unknown or malformed line answers `ok` with an
+ * `undefined` value; an admitted line answers `ok` with the Host command's own
+ * `{ kind, text }` result. Host handler failures arrive as `kind: 'error'`
+ * with human-readable text, so the card shows that text instead of inventing
+ * a cause.
+ * @param sessionId - the session whose agent runs the command.
+ * @returns a normalized outcome for the card.
+ */
+async function requestCompaction(sessionId) {
+  const commands = COMMANDS
+  if (commands === null || typeof commands.execute !== 'function') return { kind: 'unavailable' }
+  let result
+  try {
+    result = await commands.execute(sessionId, '/compact', [])
+  } catch (error) {
+    return { kind: 'transport', reason: error instanceof Error ? error.message : String(error) }
+  }
+  if (result === null || typeof result !== 'object' || result.ok !== true) {
+    const failure = result !== null && typeof result === 'object' && result.error !== null && typeof result.error === 'object'
+      ? result.error
+      : {}
+    return { kind: 'transport', reason: failure.message ?? failure.code ?? 'unknown error' }
+  }
+  const value = result.value
+  if (value === null || typeof value !== 'object' || value.result === undefined) return { kind: 'unavailable' }
+  const outcome = value.result
+  const text = typeof outcome?.text === 'string' && outcome.text.length > 0 ? outcome.text : ''
+  return { kind: outcome?.kind === 'error' ? 'error' : 'done', text }
+}
+
 window.__ModuleLoader__.load({
   id: 'dsh-context-limit-reminder',
   factory(require) {
@@ -193,12 +283,16 @@ window.__ModuleLoader__.load({
      * The dock entry: renders nothing until the session approaches its budget.
      * The visible card is not a live region — its figures change as the
      * estimate is repriced — so a visually hidden status seat announces the
-     * tone once per warn/critical transition instead.
+     * tone once per warn/critical transition instead; the compaction outcome
+     * gets its own visible status line.
      * @param props - standard slot props plus the entry's locale seat.
      * @returns the reminder card, or null.
      */
-    function ContextLimitReminder({ useProjection, t }) {
+    function ContextLimitReminder({ useProjection, t, sessionId }) {
       const pressure = useProjection('contextPressure')
+      // `null` = idle; `{ running, note, tone }` = a compaction attempt or its outcome.
+      const [action, setAction] = React.useState(null)
+
       const used = pressure?.projectedTokens ?? pressure?.pressureTokens
       if (used === undefined || typeof t !== 'function') return null
 
@@ -206,7 +300,37 @@ window.__ModuleLoader__.load({
       if (used < limit * CONFIG.warnRatio) return null
 
       const critical = used >= limit
+      const running = action?.running === true
       const params = { used: formatTokens(used), limit: formatTokens(limit) }
+
+      /** Ask the Host to compact this session, then show its own verdict. */
+      const compact = () => {
+        if (running) return
+        setAction({ running: true, note: '', tone: '' })
+        void requestCompaction(sessionId).then(
+          (outcome) => {
+            if (outcome.kind === 'done') {
+              setAction({ running: false, note: outcome.text, tone: 'info' })
+            } else if (outcome.kind === 'error') {
+              setAction({ running: false, note: outcome.text, tone: 'error' })
+            } else if (outcome.kind === 'transport') {
+              setAction({ running: false, note: t('compact.transport', { reason: outcome.reason }), tone: 'error' })
+            } else {
+              setAction({ running: false, note: t('compact.unavailable'), tone: 'error' })
+            }
+          },
+          (error) => {
+            setAction({
+              running: false,
+              note: t('compact.transport', { reason: error instanceof Error ? error.message : String(error) }),
+              tone: 'error',
+            })
+          },
+        )
+      }
+
+      const note = action !== null && action.note !== '' ? action.note : ''
+      const noteError = action?.tone === 'error'
 
       return h(React.Fragment, null,
         h('style', { key: 'style' }, STYLES),
@@ -215,9 +339,26 @@ window.__ModuleLoader__.load({
           className: critical ? 'clr-card clr-critical' : 'clr-card clr-warn',
         },
           h('span', { className: 'clr-dot', 'aria-hidden': true }),
-          h('span', { className: 'clr-text' }, t(critical ? 'critical' : 'warn', params)),
-          h('span', { className: 'clr-sr', role: 'status' },
-            t(critical ? 'announce.critical' : 'announce.warn')),
+          h('div', { className: 'clr-body' },
+            h('span', { className: 'clr-line' },
+              t(critical ? 'critical' : 'warn', params),
+              h('button', {
+                type: 'button',
+                className: 'clr-action',
+                disabled: running,
+                'aria-busy': running ? 'true' : undefined,
+                onClick: compact,
+              }, running ? t('action.compacting') : t('action.compact')),
+            ),
+            note === ''
+              ? null
+              : h('span', {
+                className: noteError ? 'clr-note clr-note-error' : 'clr-note',
+                role: 'status',
+              }, note),
+            h('span', { className: 'clr-sr', role: 'status' },
+              t(critical ? 'announce.critical' : 'announce.warn')),
+          ),
         ),
       )
     }
@@ -233,6 +374,19 @@ window.__ModuleLoader__.load({
           () => ctx.locale.register(NS, 'zh', ZH),
           'context-limit-reminder: Chinese copy',
         )
+        // The command RPC is optional: without it the card still warns, and the
+        // action reports that this installation cannot compact.
+        ctx.effect(() => {
+          COMMANDS = null
+          const dispose = ctx.inject(['remote.commands'], (remoteCtx) => {
+            const face = remoteCtx.remote ?? remoteCtx.get('remote')
+            COMMANDS = face?.commands ?? null
+          })
+          return () => {
+            COMMANDS = null
+            dispose()
+          }
+        }, 'context-limit-reminder: command remote')
         ctx.effect(
           () => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
             name: 'conversation.input.dock',
