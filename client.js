@@ -48,6 +48,7 @@ const EN = {
   'action.compacting': 'compacting…',
   'compact.noChannel': 'This page has no command channel (remote.commands); reload the page.',
   'compact.missing': 'The host command directory has no /compact. Registered: {names}',
+  'compact.submitted': 'Compaction submitted; its result appears in the conversation.',
   'compact.transport': 'The command could not be sent: {reason}',
   'announce.warn': 'The context is approaching its budget.',
   'announce.critical': 'The context is over its budget.',
@@ -60,6 +61,7 @@ const ZH = {
   'action.compacting': '压缩中…',
   'compact.noChannel': '当前页面没拿到命令通道（remote.commands），请刷新页面。',
   'compact.missing': '宿主命令目录里没有 /compact。已注册：{names}',
+  'compact.submitted': '压缩已提交，结果见对话里的压缩卡片。',
   'compact.transport': '命令发送失败：{reason}',
   'announce.warn': '上下文接近建议上限。',
   'announce.critical': '上下文已超过建议上限。',
@@ -232,8 +234,65 @@ function readPublishedConfig() {
 /** Effective thresholds, resolved once per page load. */
 const CONFIG = readPublishedConfig()
 
-/** The Client command RPC face, captured from the `remote.commands` service. */
-let COMMANDS = null
+/** The plugin context captured in `apply`, used to resolve Client services lazily. */
+let ROOT = null
+
+/**
+ * Read one Client service, tolerating both a missing service and a Context that
+ * refuses the lookup. Nothing here is a hard dependency: the page renders the
+ * reminder even when the command path is unavailable.
+ * @param name - service name on the Client Context.
+ * @returns the service value, or undefined.
+ */
+function clientService(name) {
+  try {
+    return ROOT === null ? undefined : ROOT.get(name)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The command RPC face. This Client build exposes no `remote` service (the
+ * Context only answers `get`, and `remote` is not among the catalogued
+ * services), so the face is read opportunistically rather than injected.
+ * @returns the commands namespace with a callable `execute`, or undefined.
+ */
+function commandFace() {
+  const remote = clientService('remote')
+  const face = remote !== null && typeof remote === 'object' ? remote.commands : undefined
+  return face !== undefined && typeof face.execute === 'function' ? face : undefined
+}
+
+/**
+ * Run `/compact` through the session command facade
+ * (`ISession.command(line)`), the Client-callable entry the composer itself
+ * uses. It answers only `{ matched }`: the condensed counts land in the
+ * conversation's own compaction card, so the note stays generic.
+ * @param sessionId - the session whose agent runs the command.
+ * @returns a normalized outcome for the card.
+ */
+async function requestCompactionViaSession(sessionId) {
+  const sessions = clientService('sessions')
+  if (sessions === null || typeof sessions !== 'object' || typeof sessions.using !== 'function') {
+    return { kind: 'no-channel' }
+  }
+  let outcome
+  try {
+    outcome = await sessions.using(sessionId, { source: 'controllerOperation' }, reference =>
+      reference.binding.session.command('/compact'))
+  } catch (error) {
+    return { kind: 'transport', reason: error instanceof Error ? error.message : String(error) }
+  }
+  if (outcome === null || typeof outcome !== 'object' || outcome.ok !== true) {
+    const failure = outcome !== null && typeof outcome === 'object' && outcome.error !== null && typeof outcome.error === 'object'
+      ? outcome.error
+      : {}
+    return { kind: 'transport', reason: failure.message ?? failure.code ?? 'unknown error' }
+  }
+  const matched = outcome.value === null || typeof outcome.value !== 'object' || outcome.value.matched !== false
+  return matched ? { kind: 'done', text: '' } : { kind: 'missing', names: [] }
+}
 
 /**
  * Run the shipped `/compact` command for one session.
@@ -243,13 +302,13 @@ let COMMANDS = null
  * `undefined` value; an admitted line answers `ok` with the Host command's own
  * `{ kind, text }` result. Host handler failures arrive as `kind: 'error'`
  * with human-readable text, so the card shows that text instead of inventing
- * a cause.
+ * a cause. Without that face the session facade is used instead.
  * @param sessionId - the session whose agent runs the command.
  * @returns a normalized outcome for the card.
  */
 async function requestCompaction(sessionId) {
-  const commands = COMMANDS
-  if (commands === null || typeof commands.execute !== 'function') return { kind: 'no-channel' }
+  const commands = commandFace()
+  if (commands === undefined) return requestCompactionViaSession(sessionId)
   let result
   try {
     result = await commands.execute(sessionId, '/compact', [])
@@ -333,7 +392,7 @@ window.__ModuleLoader__.load({
         void requestCompaction(sessionId).then(
           (outcome) => {
             if (outcome.kind === 'done') {
-              setAction({ running: false, note: outcome.text, tone: 'info' })
+              setAction({ running: false, note: outcome.text === '' ? t('compact.submitted') : outcome.text, tone: 'info' })
             } else if (outcome.kind === 'error') {
               setAction({ running: false, note: outcome.text, tone: 'error' })
             } else if (outcome.kind === 'transport') {
@@ -407,19 +466,13 @@ window.__ModuleLoader__.load({
           () => ctx.locale.register(NS, 'zh', ZH),
           'context-limit-reminder: Chinese copy',
         )
-        // The command RPC is optional: without it the card still warns, and the
-        // action reports that this installation cannot compact.
-        ctx.effect(() => {
-          COMMANDS = null
-          const dispose = ctx.inject(['remote.commands'], (remoteCtx) => {
-            const face = remoteCtx.remote ?? remoteCtx.get('remote')
-            COMMANDS = face?.commands ?? null
-          })
-          return () => {
-            COMMANDS = null
-            if (typeof dispose === 'function') dispose()
-          }
-        }, 'context-limit-reminder: command remote')
+        // Services are resolved per click: this build exposes no `remote` service
+        // and the session facade appears only after the connection is up, so an
+        // eager lookup or injection would latch onto a missing value.
+        ROOT = ctx
+        ctx.effect(() => () => {
+          ROOT = null
+        }, 'context-limit-reminder: service root')
         ctx.effect(
           () => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
             name: 'conversation.input.dock',

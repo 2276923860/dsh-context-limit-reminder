@@ -50,8 +50,12 @@ again (a new session, or compaction).
 Clicking **compact this context** sends `/compact` for the current session
 through the Client command RPC
 (`remote.commands.execute(sessionId, '/compact', [])`) — the same path the
-composer's `/` menu uses. Nothing is reimplemented here: the command package
-owns the whole operation, and its lifecycle stays in the session log.
+composer's `/` menu uses. Builds that expose no `remote` service on the Client
+Context fall back to the session facade (`ISession.command('/compact')`), which
+uses the same Host command and reports only that it matched, so the condensed
+counts appear in the conversation's own compaction card instead. Nothing is
+reimplemented here: the command package owns the whole operation, and its
+lifecycle stays in the session log.
 
 What you see after a click:
 
