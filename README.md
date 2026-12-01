@@ -9,8 +9,9 @@ budget, and turns red once the budget is spent — so you can carry the
 essentials into a new session while you still have room to think.
 
 The card offers the same two remedies its text names: start a new session, or
-compact this one. **Compact now** runs the shipped `/compact` command, so the
-older history becomes one summary and the current session keeps going.
+compact this one. The words **compact this context** in that sentence are the
+action: clicking them runs the shipped `/compact` command, so the older history
+becomes one summary and the current session keeps going.
 
 ## What it does
 
@@ -38,16 +39,19 @@ the same rhythm as the shipped todo, goal, and queue cards: same surface,
 width axis, and elevation, with a warn/error left accent as the only state cue.
 It exists in the Web GUI only.
 
-The card has one control, **Compact now**, and no dismiss button: the shell
-already owns the new-session control, and the card stays until usage drops
-below the budget again (a new session, or compaction).
+The card has one control and no dismiss button: the action is the words
+**compact this context** (`压缩上下文` in Chinese), inline in the reminder
+sentence, so the sentence itself is what you click. The shell already owns the
+new-session control, and the card stays until usage drops below the budget
+again (a new session, or compaction).
 
 ## Compact from the card
 
-**Compact now** sends `/compact` for the current session through the Client
-command RPC (`remote.commands.execute(sessionId, '/compact', [])`) — the same
-path the composer's `/` menu uses. Nothing is reimplemented here: the command
-package owns the whole operation, and its lifecycle stays in the session log.
+Clicking **compact this context** sends `/compact` for the current session
+through the Client command RPC
+(`remote.commands.execute(sessionId, '/compact', [])`) — the same path the
+composer's `/` menu uses. Nothing is reimplemented here: the command package
+owns the whole operation, and its lifecycle stays in the session log.
 
 What you see after a click:
 
@@ -59,10 +63,10 @@ What you see after a click:
 | `/compact` not mounted in this profile | `This installation has no /compact command.` |
 | The RPC itself failed | `The command could not be sent: …` |
 
-While the request is in flight the control reads **Compacting…** and is
-disabled. Failed attempts leave the control enabled, so a busy session can be
-retried once its turn ends. The result line is a live region; the reminder
-text itself still announces tone changes only.
+While the request is in flight a `compacting…` line appears under the sentence
+and the action is disabled. Failed attempts re-enable it, so a busy session can
+be retried once its turn ends. The result line is a live region; the reminder
+sentence itself still announces tone changes only.
 
 ## Install
 
@@ -122,7 +126,7 @@ JSON data block, and the Client half reads it at load time.
 - The visible card is not a live region (its figures are repriced as the
   estimate changes); a visually hidden status seat announces the tone once per
   amber/red transition.
-- The compact control has its own state machine: idle → `Compacting…` →
+- The inline action has its own state machine: idle → `compacting…` →
   the Host's verdict. It never invents a result and never holds the click
   after a failure.
 

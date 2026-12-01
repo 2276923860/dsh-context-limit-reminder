@@ -34,11 +34,18 @@ const DATA_SELECTOR = 'script[type="application/json"][data-dsh-context-limit-re
 /** Locale namespace owning the card's copy. */
 const NS = 'context-limit-reminder'
 
+/**
+ * Marker the reminder sentence is split on, so the inline action keeps each
+ * locale's own word order ("… or compact this context." / "…或压缩上下文。").
+ * The shipped composer meter splits its occupancy headline the same way.
+ */
+const ACTION_SLOT = '\u0000'
+
 const EN = {
-  warn: 'Context is at ~{used} of the {limit}-token budget. Start a new session, or compact this one.',
-  critical: 'Context is over the {limit}-token budget at ~{used}. Start a new session, or compact this one.',
-  'action.compact': 'Compact now',
-  'action.compacting': 'Compacting…',
+  warn: 'Context is at ~{used} of the {limit}-token budget. Start a new session, or \u0000.',
+  critical: 'Context is over the {limit}-token budget at ~{used}. Start a new session, or \u0000.',
+  'action.compact': 'compact this context',
+  'action.compacting': 'compacting…',
   'compact.unavailable': 'This installation has no /compact command.',
   'compact.transport': 'The command could not be sent: {reason}',
   'announce.warn': 'The context is approaching its budget.',
@@ -46,10 +53,10 @@ const EN = {
 }
 
 const ZH = {
-  warn: '上下文已用约 {used}（建议上限 {limit}），建议新建会话，或压缩本会话上下文。',
-  critical: '上下文已用约 {used}，已超过建议上限 {limit}，建议新建会话，或压缩本会话上下文。',
-  'action.compact': '立即压缩',
-  'action.compacting': '正在压缩…',
+  warn: '上下文已用约 {used}（建议上限 {limit}），建议新建会话，或\u0000。',
+  critical: '上下文已用约 {used}，已超过建议上限 {limit}，建议新建会话，或\u0000。',
+  'action.compact': '压缩上下文',
+  'action.compacting': '压缩中…',
   'compact.unavailable': '当前安装没有 /compact 命令。',
   'compact.transport': '命令发送失败：{reason}',
   'announce.warn': '上下文接近建议上限。',
@@ -300,7 +307,7 @@ window.__ModuleLoader__.load({
       if (used < limit * CONFIG.warnRatio) return null
 
       const critical = used >= limit
-      const running = action?.running === true
+      const running = action !== null && action.running === true
       const params = { used: formatTokens(used), limit: formatTokens(limit) }
 
       /** Ask the Host to compact this session, then show its own verdict. */
@@ -329,8 +336,11 @@ window.__ModuleLoader__.load({
         )
       }
 
-      const note = action !== null && action.note !== '' ? action.note : ''
-      const noteError = action?.tone === 'error'
+      // The localized sentence decides where the action sits; a dictionary that
+      // forgot the slot still renders its text with the action appended.
+      const [head = '', tail = ''] = t(critical ? 'critical' : 'warn', params).split(ACTION_SLOT)
+      const note = running ? t('action.compacting') : (action?.note ?? '')
+      const noteError = !running && action?.tone === 'error'
 
       return h(React.Fragment, null,
         h('style', { key: 'style' }, STYLES),
@@ -341,14 +351,15 @@ window.__ModuleLoader__.load({
           h('span', { className: 'clr-dot', 'aria-hidden': true }),
           h('div', { className: 'clr-body' },
             h('span', { className: 'clr-line' },
-              t(critical ? 'critical' : 'warn', params),
+              head,
               h('button', {
                 type: 'button',
                 className: 'clr-action',
                 disabled: running,
                 'aria-busy': running ? 'true' : undefined,
                 onClick: compact,
-              }, running ? t('action.compacting') : t('action.compact')),
+              }, t('action.compact')),
+              tail,
             ),
             note === ''
               ? null
