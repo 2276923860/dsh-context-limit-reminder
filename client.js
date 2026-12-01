@@ -384,7 +384,7 @@ window.__ModuleLoader__.load({
           })
           return () => {
             COMMANDS = null
-            dispose()
+            if (typeof dispose === 'function') dispose()
           }
         }, 'context-limit-reminder: command remote')
         ctx.effect(
