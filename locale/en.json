@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Context limit reminder",
+    "description": "Shows a reminder card above the message composer when the current session's context approaches its budget, so you can carry the essentials into a new session before the context is full. The budget and warning ratio are configurable in the plugin's config. It reads the existing context-pressure figure, adds no model requests, and appears only in the Web GUI."
+  }
+}

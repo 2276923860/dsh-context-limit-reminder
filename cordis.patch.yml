@@ -1,0 +1,6 @@
+- insert:
+    - id: context-limit-reminder
+      name: 'dsh-context-limit-reminder'
+      config:
+        limitTokens: 180000
+        warnRatio: 0.85

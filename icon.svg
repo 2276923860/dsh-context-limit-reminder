@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <defs>
+    <clipPath id="clr-context-window">
+      <rect x="10.2" y="8.2" width="15.6" height="19.6" rx="4.3"/>
+    </clipPath>
+  </defs>
+  <rect x="9" y="7" width="18" height="22" rx="5.5" fill="none" stroke="#5f6b7a" stroke-width="2.4"/>
+  <g clip-path="url(#clr-context-window)">
+    <rect x="10.2" y="14.1" width="15.6" height="13.7" fill="#d9911f"/>
+  </g>
+</svg>
