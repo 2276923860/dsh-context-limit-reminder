@@ -46,7 +46,8 @@ const EN = {
   critical: 'Context is over the {limit}-token budget at ~{used}. Start a new session, or \u0000.',
   'action.compact': 'compact this context',
   'action.compacting': 'compacting…',
-  'compact.unavailable': 'This installation has no /compact command.',
+  'compact.noChannel': 'This page has no command channel (remote.commands); reload the page.',
+  'compact.missing': 'The host command directory has no /compact. Registered: {names}',
   'compact.transport': 'The command could not be sent: {reason}',
   'announce.warn': 'The context is approaching its budget.',
   'announce.critical': 'The context is over its budget.',
@@ -57,7 +58,8 @@ const ZH = {
   critical: '上下文已用约 {used}，已超过建议上限 {limit}，建议新建会话，或\u0000。',
   'action.compact': '压缩上下文',
   'action.compacting': '压缩中…',
-  'compact.unavailable': '当前安装没有 /compact 命令。',
+  'compact.noChannel': '当前页面没拿到命令通道（remote.commands），请刷新页面。',
+  'compact.missing': '宿主命令目录里没有 /compact。已注册：{names}',
   'compact.transport': '命令发送失败：{reason}',
   'announce.warn': '上下文接近建议上限。',
   'announce.critical': '上下文已超过建议上限。',
@@ -247,7 +249,7 @@ let COMMANDS = null
  */
 async function requestCompaction(sessionId) {
   const commands = COMMANDS
-  if (commands === null || typeof commands.execute !== 'function') return { kind: 'unavailable' }
+  if (commands === null || typeof commands.execute !== 'function') return { kind: 'no-channel' }
   let result
   try {
     result = await commands.execute(sessionId, '/compact', [])
@@ -261,7 +263,21 @@ async function requestCompaction(sessionId) {
     return { kind: 'transport', reason: failure.message ?? failure.code ?? 'unknown error' }
   }
   const value = result.value
-  if (value === null || typeof value !== 'object' || value.result === undefined) return { kind: 'unavailable' }
+  if (value === null || typeof value !== 'object' || value.result === undefined) {
+    // The Host admitted the call but resolved no command. Ask its catalog what it
+    // does offer, so the card can name the actual reason instead of guessing.
+    let names = []
+    try {
+      const listed = await commands.list(sessionId)
+      const items = listed !== null && typeof listed === 'object' && listed.ok === true ? listed.value : []
+      names = (Array.isArray(items) ? items : [])
+        .map(item => (item !== null && typeof item === 'object' ? item.name : item))
+        .filter(name => typeof name === 'string' && name.length > 0)
+    } catch {
+      names = []
+    }
+    return { kind: 'missing', names }
+  }
   const outcome = value.result
   const text = typeof outcome?.text === 'string' && outcome.text.length > 0 ? outcome.text : ''
   return { kind: outcome?.kind === 'error' ? 'error' : 'done', text }
@@ -322,8 +338,14 @@ window.__ModuleLoader__.load({
               setAction({ running: false, note: outcome.text, tone: 'error' })
             } else if (outcome.kind === 'transport') {
               setAction({ running: false, note: t('compact.transport', { reason: outcome.reason }), tone: 'error' })
+            } else if (outcome.kind === 'missing') {
+              setAction({
+                running: false,
+                note: t('compact.missing', { names: outcome.names.length > 0 ? outcome.names.slice(0, 8).join(', ') : '—' }),
+                tone: 'error',
+              })
             } else {
-              setAction({ running: false, note: t('compact.unavailable'), tone: 'error' })
+              setAction({ running: false, note: t('compact.noChannel'), tone: 'error' })
             }
           },
           (error) => {
